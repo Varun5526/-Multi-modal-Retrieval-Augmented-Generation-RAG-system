@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAG Kafka Chatbot</title>
+  <meta name="description" content="Enterprise-grade RAG chatbot with Kafka ingestion, hybrid search, and multi-agent routing">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="pdf-input" accept=".pdf,.txt" style="display: none;">
+  <input type="file" id="img-input" accept="image/*" style="display: none;">
+  <input type="file" id="vid-input" accept="video/*" style="display: none;">
+
+  <!-- Modal for URL/Text input -->
+  <dialog id="textInputModal">
+    <h3 id="textInputTitle">Input Text</h3>
+    <textarea id="textInputField" placeholder="Enter your content..."></textarea>
+    <div class="modal-actions">
+      <button id="textInputCancel" class="modal-btn modal-btn-cancel">Cancel</button>
+      <button id="textInputSubmit" class="modal-btn modal-btn-submit">Submit</button>
+    </div>
+  </dialog>
+
+  <div class="scene">
+    <div class="orb orb1"></div>
+    <div class="orb orb2"></div>
+    <div class="orb orb3"></div>
+
+    <!-- topbar -->
+    <div class="topbar">
+      <div class="logo">
+        <div class="logo-icon">
+          <svg viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="9" cy="9" r="4" fill="white" opacity="0.9"/>
+            <circle cx="9" cy="9" r="7.5" stroke="white" stroke-width="1" stroke-opacity="0.4"/>
+            <path d="M9 1.5V4M9 14v2.5M1.5 9H4M14 9h2.5" stroke="white" stroke-width="1" stroke-linecap="round" stroke-opacity="0.6"/>
+          </svg>
+        </div>
+        <span class="logo-name">RAG Kafka Chatbot</span>
+        <span class="logo-badge">production</span>
+      </div>
+      <div class="topbar-right">
+        <div class="status-dot" id="status-dot"></div>
+        <span class="status-label" id="status-label">Connecting...</span>
+        <div class="icon-btn" title="Session history">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="rgba(255,255,255,0.4)" stroke-width="1"/><path d="M7 4.5v3l1.5 1.5" stroke="rgba(255,255,255,0.5)" stroke-width="1" stroke-linecap="round"/></svg>
+        </div>
+        <div class="icon-btn" title="Settings">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 4h10M2 7h10M2 10h10" stroke="rgba(255,255,255,0.4)" stroke-width="1" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- main grid -->
+    <div class="main-grid">
+
+      <!-- sidebar -->
+      <div class="glass sidebar">
+        <div class="sidebar-title">Ingest knowledge</div>
+        <div id="upload-txt-btn" class="upload-btn"><div class="icon icon-txt">📄</div>Plain text</div>
+        <div id="upload-pdf-btn" class="upload-btn"><div class="icon icon-pdf">📕</div>PDF document</div>
+        <div id="upload-url-btn" class="upload-btn"><div class="icon icon-url">🔗</div>Website URL</div>
+        <div id="upload-img-btn" class="upload-btn"><div class="icon icon-img">🖼</div>Image file</div>
+        <div id="upload-vid-btn" class="upload-btn"><div class="icon icon-vid">🎬</div>Video file</div>
+        <div class="divider"></div>
+        <div class="sidebar-title">Knowledge base</div>
+        <div id="sidebar-docs"></div>
+      </div>
+
+      <!-- chat -->
+      <div class="glass chat-panel">
+        <div class="chat-messages" id="chat-messages">
+          <!-- Welcome message rendered by JS if no history -->
+        </div>
+
+        <!-- input -->
+        <div class="input-area">
+          <div class="input-row">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" style="flex-shrink:0;opacity:0.3"><path d="M2 7.5h11M9 3.5l4 4-4 4" stroke="white" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <input id="user-input" class="input-field" placeholder="Ask anything about your knowledge base…" autocomplete="off">
+            <div id="send-btn" class="send-btn" role="button" tabindex="0" aria-label="Send message">
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M2 6.5h9M7.5 2.5l4 4-4 4" stroke="white" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+          </div>
+          <div class="quick-prompts">
+            <div class="quick-prompt" data-prompt="Summarise my knowledge base">Summarise knowledge base</div>
+            <div class="quick-prompt" data-prompt="Explain the system architecture">Explain the architecture</div>
+            <div class="quick-prompt" data-prompt="Show me API usage examples">Show API examples</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- right panel -->
+      <div class="right-panel">
+        <div class="glass info-card">
+          <div class="info-card-title">Search pipeline</div>
+          <div class="stat-row"><span class="stat-label">Vector search</span><span class="stat-val" id="vector-hits" style="color:#AFA9EC;">--</span></div>
+          <div class="bar-bg"><div class="bar-fill bar-purple" id="vector-bar" style="width:0%"></div></div>
+          <div class="stat-row"><span class="stat-label">BM25 keyword</span><span class="stat-val" id="bm25-hits" style="color:#5DCAA5;">--</span></div>
+          <div class="bar-bg"><div class="bar-fill bar-teal" id="bm25-bar" style="width:0%"></div></div>
+          <div class="stat-row"><span class="stat-label">After RRF + rerank</span><span class="stat-val" id="rerank-hits" style="color:#85B7EB;">--</span></div>
+          <div class="bar-bg"><div class="bar-fill bar-blue" id="rerank-bar" style="width:0%"></div></div>
+        </div>
+
+        <div class="glass info-card">
+          <div class="info-card-title">Active agents</div>
+          <div class="agent-badge">
+            <div class="agent-dot" id="agent-retrieval-dot" style="background:rgba(255,255,255,0.15);"></div>
+            <div class="agent-name">Retrieval</div>
+            <div class="agent-ms" id="agent-retrieval-ms">idle</div>
+          </div>
+          <div class="agent-badge">
+            <div class="agent-dot" id="agent-code-dot" style="background:rgba(255,255,255,0.15);"></div>
+            <div class="agent-name">Code</div>
+            <div class="agent-ms" id="agent-code-ms">idle</div>
+          </div>
+          <div class="agent-badge">
+            <div class="agent-dot" id="agent-math-dot" style="background:rgba(255,255,255,0.15);"></div>
+            <div class="agent-name">Math</div>
+            <div class="agent-ms" id="agent-math-ms">idle</div>
+          </div>
+        </div>
+
+        <div class="glass pipeline">
+          <div class="pipeline-title">Query trace</div>
+          <div class="pipe-steps" id="pipe-steps">
+            <div class="pipe-step"><div class="pipe-num pn-idle">1</div><div class="pipe-label">Cache check</div><div class="pipe-ok" style="color:rgba(255,255,255,0.15);">–</div></div>
+            <div class="pipe-step"><div class="pipe-num pn-idle">2</div><div class="pipe-label">Router</div><div class="pipe-ok" style="color:rgba(255,255,255,0.15);">–</div></div>
+            <div class="pipe-step"><div class="pipe-num pn-idle">3</div><div class="pipe-label">Hybrid search</div><div class="pipe-ok" style="color:rgba(255,255,255,0.15);">–</div></div>
+            <div class="pipe-step"><div class="pipe-num pn-idle">4</div><div class="pipe-label">Generate</div><div class="pipe-ok" style="color:rgba(255,255,255,0.15);">–</div></div>
+            <div class="pipe-step"><div class="pipe-num pn-idle">5</div><div class="pipe-label">Verify</div><div class="pipe-ok" style="color:rgba(255,255,255,0.15);">–</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- bottom metrics -->
+    <div class="metric-row">
+      <div class="metric-card">
+        <div class="metric-icon mi-purple">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L14 6v4L8 14 2 10V6L8 2z" stroke="#AFA9EC" stroke-width="1.2" fill="none"/></svg>
+        </div>
+        <div><div class="metric-label">Documents indexed</div><div class="metric-val" id="doc-count">--</div></div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon mi-teal">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="#5DCAA5" stroke-width="1.2"/><path d="M8 5v3.5l2 2" stroke="#5DCAA5" stroke-width="1.1" stroke-linecap="round"/></svg>
+        </div>
+        <div><div class="metric-label">Avg latency</div><div class="metric-val" id="avg-latency">--</div></div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon mi-blue">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 10l3-3 2.5 2.5L13 5" stroke="#85B7EB" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div><div class="metric-label">Queries this session</div><div class="metric-val" id="query-count">0</div></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

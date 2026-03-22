@@ -1,0 +1,64 @@
+# Environment & Secrets
+.env
+.env.local
+.env.production
+
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+*.whl
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.claude/
+
+# Logs
+*.log
+api_log.txt
+worker_log.txt
+frontend_log.txt
+build.log
+logs/
+
+# Airflow
+airflow.cfg
+airflow-webserver.pid
+webserver_config.py
+
+# Editor
+.cursor/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Docker
+docker-compose.override.yml
+
+# Temp files
+*.tmp
+/tmp/
+rag_videos/
+temp_images/
+temp_videos/
+
+# Data & Models
+mongodb_data/
+kafka_data/
+langfuse_data/
+airflow-db-data/
+*.pkl
+bm25_index.pkl
+
+# AI Assistant
+.gemini/
+empty_reqs.txt

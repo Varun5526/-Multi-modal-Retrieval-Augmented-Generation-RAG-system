@@ -1,0 +1,29 @@
+FROM python:3.10-slim-bullseye
+
+WORKDIR /app
+
+# Install system dependencies (ffmpeg for audio extraction, opencv deps, ca-certs for MongoDB Atlas SSL)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ffmpeg \
+    libglib2.0-0 \
+    ca-certificates \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir --upgrade certifi
+
+# Copy application code
+COPY . .
+
+# Set python path
+ENV PYTHONPATH=/app
+
+# Create temp video dir
+RUN mkdir -p /tmp/rag_videos
+
+# Run video worker
+CMD ["python", "embedding_worker/video_worker.py"]

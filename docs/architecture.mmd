@@ -1,0 +1,79 @@
+graph TD
+    %% Styling
+    classDef frontend fill:#3b82f6,stroke:#1d4ed8,color:#fff;
+    classDef backend fill:#10b981,stroke:#047857,color:#fff;
+    classDef kafka fill:#f59e0b,stroke:#b45309,color:#fff;
+    classDef worker fill:#8b5cf6,stroke:#5b21b6,color:#fff;
+    classDef database fill:#ec4899,stroke:#be185d,color:#fff;
+    classDef llm fill:#f43f5e,stroke:#e11d48,color:#fff;
+
+    %% Nodes
+    A["Frontend UI<br/>(HTML/JS, Port 3001)"]:::frontend
+    
+    subgraph Data_Ingestion ["Data Ingestion"]
+        B["FastAPI Backend<br/>/upload endpoints"]:::backend
+        K1[("Kafka Topic:<br/>text_upload")]:::kafka
+        K2[("Kafka Topic:<br/>media_upload")]:::kafka
+        K3[("Kafka Topic:<br/>video_upload")]:::kafka
+        
+        W1["Text Worker<br/>(Chunk & Embed)"]:::worker
+        W2["Image Worker<br/>(Gemini Vision)"]:::worker
+        W3["Video Worker<br/>(OpenCV + Whisper)"]:::worker
+    end
+
+    subgraph RAG_Query_Engine ["RAG Query Engine"]
+        C["FastAPI Backend<br/>/query endpoint"]:::backend
+        CAG[("CAG Cache Check<br/>(Query Cache)")]:::database
+        router{"Gemini 2.0 Flash<br/>Router"}:::llm
+        
+        math["Math Agent"]:::worker
+        code["Code Agent"]:::worker
+        
+        subgraph Retrieval_Agent ["Retrieval Agent"]
+            HSearch["Hybrid Search<br/>(Vector + BM25)"]:::backend
+            RRF["Reciprocal Rank Fusion"]:::backend
+            Rerank["CrossEncoder Reranker"]:::llm
+            draft["Qwen-2.5-72B-Instruct Draft"]:::llm
+            verify["Gemini-2.0-Flash Verify"]:::llm
+            polish["Answer Polisher"]:::llm
+        end
+    end
+
+    DB[("MongoDB Atlas<br/>Vector Search")]:::database
+
+    %% Ingestion Flow
+    A -- "Upload Documents/Media" --> B
+    B -- "Text, PDF, URLs" --> K1
+    B -- "Images" --> K2
+    B -- "Videos" --> K3
+    
+    K1 --> W1
+    K2 --> W2
+    K3 --> W3
+    
+    W1 -- "Store Chunks &<br/>Embeddings (3072-dim)" --> DB
+    W2 -- "Store Descriptions" --> DB
+    W3 -- "Store Transcripts" --> DB
+
+    %% Query Flow
+    A -- "Ask Question" --> C
+    C --> CAG
+    CAG -- "Cache Miss" --> router
+    CAG -- "Cache Hit" --> polish
+    
+    router -- "Calculate/Solve" --> math
+    router -- "Write Code" --> code
+    router -- "General Knowledge" --> HSearch
+    
+    HSearch -- "Fetch Docs" --> DB
+    DB --> RRF
+    RRF --> Rerank
+    Rerank --> draft
+    draft --> verify
+    verify --> polish
+    
+    math --> polish
+    code --> polish
+    
+    polish -- "Return Answer<br/>+ Telemetry" --> C
+    C -- "JSON Response" --> A

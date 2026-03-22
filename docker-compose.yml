@@ -1,0 +1,235 @@
+services:
+  # ── Apache Kafka (Confluent KRaft Mode) ──────────────────────
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: rag-kafka
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── FastAPI Backend (Unified Port 8000) ───────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      LANGFUSE_HOST: http://langfuse-server:3333
+    volumes:
+      - ./frontend:/app/frontend
+      - ./api:/app/api
+      - ./rag_engine:/app/rag_engine
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # ── Text Worker ──────────────────────────────────────────────
+  text-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.base_worker
+    command: ["python", "embedding_worker/text_worker.py"]
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - ./embedding_worker:/app/embedding_worker
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep text_worker.py | grep -v grep || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # ── Image Worker ─────────────────────────────────────────────
+  image-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.base_worker
+    command: ["python", "embedding_worker/image_worker.py"]
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - ./embedding_worker:/app/embedding_worker
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+      - ./temp_images:/app/temp_images
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep image_worker.py | grep -v grep || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # ── Video Worker ─────────────────────────────────────────────
+  video-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.video_worker
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - ./temp_videos:/app/temp_videos
+      - ./temp_images:/app/temp_images
+      - ./embedding_worker:/app/embedding_worker
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep video_worker.py | grep -v grep || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # ── Langfuse Server ──────────────────────────────────────────
+  langfuse-server:
+    image: langfuse/langfuse:2
+    ports:
+      - "3333:3000"
+    environment:
+      DATABASE_URL: postgresql://langfuse:langfuse@langfuse-db:5432/langfuse
+      NEXTAUTH_URL: http://localhost:3333
+      NEXTAUTH_SECRET: mysecretkey-change-in-production
+      SALT: mysalt-change-in-production
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/public/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Langfuse PostgreSQL ──────────────────────────────────────
+  langfuse-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Apache Airflow (Maintenance Pipeline) ────────────────────
+  airflow-db:
+    image: postgres:13
+    container_name: airflow-db
+    environment:
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+      - POSTGRES_DB=airflow
+    volumes:
+        - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+  airflow-webserver:
+    image: apache/airflow:2.7.0-python3.10
+    container_name: airflow-webserver
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    environment:
+      - LOAD_EXPR=false
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__WEBSERVER__EXPOSE_CONFIG=True
+      - PYTHONPATH=/opt/airflow
+      - MONGO_URI=${MONGO_URI}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - HUGGINGFACE_API_KEY=${HUGGINGFACE_API_KEY}
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - .:/opt/airflow
+      - ./empty_reqs.txt:/opt/airflow/requirements.txt
+    ports:
+      - "8080:8080"
+    command: bash -c "airflow db migrate && airflow users create --role Admin --username admin --email admin --firstname admin --lastname admin --password admin && airflow webserver"
+    restart: unless-stopped
+
+  airflow-scheduler:
+    image: apache/airflow:2.7.0-python3.10
+    container_name: airflow-scheduler
+    depends_on:
+      airflow-webserver:
+        condition: service_started
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow
+      - MONGO_URI=${MONGO_URI}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - HUGGINGFACE_API_KEY=${HUGGINGFACE_API_KEY}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - _PIP_ADDITIONAL_REQUIREMENTS=rank-bm25 pymongo requests pymupdf confluent-kafka certifi google-generativeai langfuse
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - .:/opt/airflow
+      - ./empty_reqs.txt:/opt/airflow/requirements.txt
+    command: scheduler
+    restart: unless-stopped
+
+volumes:
+  kafka-data:
+  langfuse-db-data:
+  video-temp:
+  airflow-db-data:
