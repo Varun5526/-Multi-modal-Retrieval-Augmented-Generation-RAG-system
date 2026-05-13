@@ -27,34 +27,29 @@ _response_cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
 CACHE_TTL = 300  # 5-minute TTL
 
 # ── Gemini circuit-breaker ─────────────────────────────────────
-# When Gemini hits a long rate-limit, we skip it entirely until cooldown expires
 _gemini_cooldown_until: float = 0.0  # epoch seconds
 
-# ── Initialize clients ──────────────────────────────────────────
+# ── Initialize Gemini model (google.generativeai SDK) ──────────
 import google.generativeai as genai
 genai.configure(api_key=GEMINI_API_KEY)
-
 _gemini_model = genai.GenerativeModel(
     "gemini-2.0-flash",
-    generation_config=genai.GenerationConfig(
-        temperature=0.1,
-        max_output_tokens=1024,
-        top_p=0.9,
-    ),
+    generation_config=genai.GenerationConfig(temperature=0.1, max_output_tokens=1024, top_p=0.9),
 )
 
 from huggingface_hub import InferenceClient
+
 
 def _get_hf_client() -> InferenceClient:
     """Return HF client with the latest API key from env (supports hot key swap)."""
     key = os.getenv("HUGGINGFACE_API_KEY", HF_API_KEY)
     return InferenceClient(api_key=key)
 
+
 logger.info("[LLM] Dual-brain initialized: Gemini Flash (fast) + Qwen 72B (deep)")
 
 
 def _cache_get(key: str) -> str | None:
-    """Check cache and return value if fresh."""
     if key in _response_cache:
         text, ts = _response_cache[key]
         if time.time() - ts < CACHE_TTL:
@@ -63,7 +58,6 @@ def _cache_get(key: str) -> str | None:
 
 
 def _cache_set(key: str, value: str):
-    """Store in bounded LRU cache."""
     _response_cache[key] = (value, time.time())
     if len(_response_cache) > MAX_CACHE_SIZE:
         _response_cache.popitem(last=False)
@@ -83,7 +77,6 @@ def generate_fast(prompt: str, system_prompt: str = "You are a precise AI assist
         logger.info("[LLM] Cache hit (Gemini Flash)")
         return cached
 
-    # Circuit-breaker: skip Gemini entirely if it's in a known cooldown window
     if time.time() < _gemini_cooldown_until:
         remaining = int(_gemini_cooldown_until - time.time())
         logger.warning(f"[LLM] Gemini circuit-breaker OPEN (cooldown {remaining}s left), routing directly to Qwen")
@@ -94,10 +87,8 @@ def generate_fast(prompt: str, system_prompt: str = "You are a precise AI assist
     for attempt in range(max_retries + 1):
         try:
             start = time.time()
-            response = _gemini_model.generate_content(
-                f"[System: {system_prompt}]\n\n{prompt}"
-            )
-            # Success — reset circuit-breaker
+            full_prompt = f"[System: {system_prompt}]\n\n{prompt}"
+            response = _gemini_model.generate_content(full_prompt)
             _gemini_cooldown_until = 0.0
             elapsed = time.time() - start
             result = response.text.strip()
@@ -107,18 +98,16 @@ def generate_fast(prompt: str, system_prompt: str = "You are a precise AI assist
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():
-                # Parse retry-after from error message (e.g. "retry in 58.9s")
                 match = re.search(r"retry[^\d]+(\d+\.?\d*)", error_str, re.IGNORECASE)
                 retry_after = float(match.group(1)) if match else 60.0
                 if retry_after > 10:
-                    # Long cooldown — open circuit-breaker and jump to Qwen immediately
                     _gemini_cooldown_until = time.time() + retry_after
                     logger.warning(f"[LLM] Gemini rate limit: {retry_after:.0f}s cooldown. Circuit-breaker OPEN, routing to Qwen.")
                     if _skip_fallback:
                         return RATE_LIMIT_MSG
                     try:
                         return generate_deep(prompt, system_prompt, _skip_fallback=True)
-                    except Exception as e2:
+                    except Exception:
                         return RATE_LIMIT_MSG
                 wait_time = (2 ** attempt) + (0.1 * attempt)
                 logger.warning(f"[LLM] Gemini 429. Retrying in {wait_time:.1f}s... (Attempt {attempt+1}/{max_retries+1})")
@@ -131,7 +120,7 @@ def generate_fast(prompt: str, system_prompt: str = "You are a precise AI assist
                 logger.error("[LLM] Gemini Flash exhausted, falling back to Qwen 72B")
                 try:
                     return generate_deep(prompt, system_prompt, _skip_fallback=True)
-                except Exception as e2:
+                except Exception:
                     return RATE_LIMIT_MSG
             time.sleep(1)
 
@@ -141,7 +130,6 @@ def generate_fast(prompt: str, system_prompt: str = "You are a precise AI assist
 def generate_deep(prompt: str, system_prompt: str = "You are a precise AI assistant. Verify facts carefully. Be thorough.", max_retries: int = 2, _skip_fallback: bool = False) -> str:
     """
     DEEP brain: Qwen2.5-72B-Instruct (via HuggingFace Inference API)
-    Use for: verification, fact-checking, complex reasoning, final answers.
     """
     RATE_LIMIT_MSG = "I'm currently experiencing high demand on both AI engines. Please try again in a few minutes."
 
@@ -151,7 +139,7 @@ def generate_deep(prompt: str, system_prompt: str = "You are a precise AI assist
         logger.info("[LLM] Cache hit (Qwen 72B)")
         return cached
 
-    hf = _get_hf_client()  # always pick up the latest key from env
+    hf = _get_hf_client()
 
     for attempt in range(max_retries + 1):
         try:
@@ -190,13 +178,8 @@ def generate_deep(prompt: str, system_prompt: str = "You are a precise AI assist
     return RATE_LIMIT_MSG
 
 
-# ── Backward-compatible wrapper ──────────────────────────────────
 def generate_response(prompt: str, use_llama: bool = False, **kwargs) -> str:
-    """
-    Backward-compatible API.
-    use_llama=False → Gemini Flash (fast draft)
-    use_llama=True  → Qwen 72B (deep verification)
-    """
+    """Backward-compatible API."""
     if use_llama:
         return generate_deep(prompt, **kwargs)
     else:

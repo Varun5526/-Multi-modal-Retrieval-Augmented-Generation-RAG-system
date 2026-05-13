@@ -12,13 +12,13 @@ def save_chat(session_id: str, user_msg: str, reply: str):
             "session_id": session_id,
             "role": "user",
             "content": user_msg,
-            "timestamp": datetime.datetime.now(datetime.UTC)
+            "timestamp": datetime.datetime.now(datetime.timezone.utc)
         },
         {
             "session_id": session_id,
             "role": "assistant",
             "content": reply,
-            "timestamp": datetime.datetime.now(datetime.UTC)
+            "timestamp": datetime.datetime.now(datetime.timezone.utc)
         }
     ])
 

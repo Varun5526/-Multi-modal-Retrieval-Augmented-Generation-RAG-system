@@ -17,6 +17,9 @@ def handle_query(question: str, session_id: str = "default_session") -> dict:
     request_id = uuid.uuid4().hex[:8]
     start = time.time()
     cache_hit = False
+    # Initialize here to prevent UnboundLocalError in code/math agent paths
+    metrics = {}
+    sources = []
 
     logger.info(f"[RAG:{request_id}] New query: {question[:80]}...")
 
@@ -41,7 +44,6 @@ def handle_query(question: str, session_id: str = "default_session") -> dict:
 
         # 2. Dispatch to agent with error handling
         agent_span = create_span(trace, f"agent_{agent_name}")
-        metrics = {}
         try:
             if agent_name == "code_agent":
                 agent_output = code_agent.run(question, history=history)
@@ -54,6 +56,12 @@ def handle_query(question: str, session_id: str = "default_session") -> dict:
                 if isinstance(agent_res, dict):
                     final_answer = agent_res.get("answer", "")
                     metrics = agent_res.get("metrics", {})
+                    # Extract source names for frontend Source Chips
+                    sources = list({
+                        doc.get("source", "document")
+                        for doc in agent_res.get("docs", [])
+                        if doc.get("source")
+                    })
                 else:
                     final_answer = agent_res
 
@@ -63,7 +71,6 @@ def handle_query(question: str, session_id: str = "default_session") -> dict:
             logger.error(f"[RAG:{request_id}] Agent {agent_name} failed: {e}", exc_info=True)
             final_answer = "I encountered an error processing your request. Please try again."
             end_span(agent_span, output={"error": str(e)})
-
 
         # Log final generation
         create_generation(trace, "final_answer", input_text=question, output_text=final_answer[:500])
@@ -83,6 +90,8 @@ def handle_query(question: str, session_id: str = "default_session") -> dict:
         "request_id": request_id,
         "latency_ms": round(elapsed * 1000),
         "cache_hit": cache_hit,
-        "metrics": metrics if 'metrics' in locals() else {}
+        "sources": sources,
+        "metrics": metrics,
     }
+
 

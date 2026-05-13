@@ -51,7 +51,7 @@ def get_cached_context(query: str) -> list[dict] | None:
             # Increment hit count
             coll.update_one(
                 {"query_hash": query_hash},
-                {"$inc": {"hit_count": 1}, "$set": {"last_hit": datetime.datetime.now(datetime.UTC)}}
+                {"$inc": {"hit_count": 1}, "$set": {"last_hit": datetime.datetime.now(datetime.timezone.utc)}}
             )
             logger.info(f"[CAG] Cache HIT for query hash {query_hash} (hits={record.get('hit_count', 0) + 1})")
             return record.get("documents", [])
@@ -80,8 +80,8 @@ def update_cache(query: str, documents: list[dict]):
             {"$set": {
                 "query": query[:200],
                 "documents": cached_docs,
-                "cached_at": datetime.datetime.now(datetime.UTC),
-                "last_hit": datetime.datetime.now(datetime.UTC),
+                "cached_at": datetime.datetime.now(datetime.timezone.utc),
+                "last_hit": datetime.datetime.now(datetime.timezone.utc),
             }, "$inc": {"hit_count": 1}},
             upsert=True,
         )

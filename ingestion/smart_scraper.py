@@ -54,7 +54,7 @@ def _cache_domain(domain: str, needs_js: bool):
     try:
         cache.update_one(
             {"domain": domain},
-            {"$set": {"needs_js": needs_js, "cached_at": datetime.datetime.now(datetime.UTC)}},
+            {"$set": {"needs_js": needs_js, "cached_at": datetime.datetime.now(datetime.timezone.utc)}},
             upsert=True,
         )
     except Exception:

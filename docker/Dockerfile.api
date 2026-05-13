@@ -3,7 +3,7 @@ FROM python:3.10-slim-bullseye
 WORKDIR /app
 
 # Install system dependencies (including Playwright deps + SSL certs)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends --fix-missing \
     curl \
     ca-certificates \
     libnss3 \
@@ -21,11 +21,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install python dependencies
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir --timeout 120 -r requirements.txt \
     && pip install --no-cache-dir --upgrade certifi
 
 # Install Playwright Chromium
 RUN playwright install chromium
+
+# Pre-download CrossEncoder model at build time to avoid runtime hang
+# This bakes the model weights into the Docker image layer
+RUN python -c "from sentence_transformers import CrossEncoder; CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')" \
+    && echo "CrossEncoder model pre-downloaded successfully"
 
 # Copy application code
 COPY . .

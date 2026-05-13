@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 # Add root to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from shared.mongo_client import db, collection
+from shared.mongo_client import get_db
 from rag_engine.hybrid_search import hybrid_search
 
 logging.basicConfig(level=logging.INFO)
@@ -15,10 +15,14 @@ logger = logging.getLogger("airflow_cag_refresh")
 def refresh_cag_cache():
     """Find top recurring queries and refresh their cached context."""
     logger.info("Starting CAG Cache Refresh...")
+    db = get_db()
     
     # 1. Find top queries in the last 24 hours from chat_history
     pipeline = [
-        {"$match": {"timestamp": {"$gt": datetime.utcnow() - timedelta(days=1)}}},
+        {"$match": {
+            "timestamp": {"$gt": datetime.utcnow() - timedelta(days=1)},
+            "query": {"$type": "string", "$ne": ""}
+        }},
         {"$group": {"_id": "$query", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
         {"$limit": 10}
@@ -34,7 +38,10 @@ def refresh_cag_cache():
     cache_col = db["query_cache"]
     
     for item in top_queries:
-        query = item["_id"]
+        query = item.get("_id")
+        if not query or not str(query).strip():
+            continue
+            
         logger.info(f"Refreshing cache for top query: '{query}' ({item['count']} hits)")
         
         # Run hybrid search to get fresh context

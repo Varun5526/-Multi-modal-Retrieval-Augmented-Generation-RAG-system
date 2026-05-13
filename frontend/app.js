@@ -1,4 +1,4 @@
-const API_URL = window.RAG_API_URL || window.location.origin || "http://127.0.0.1:8001";
+const API_URL = window.RAG_API_URL || "http://localhost:8000";
 
 // ── Session Management ──────────────────────────────────
 let sessionId = localStorage.getItem('rag_session_id');

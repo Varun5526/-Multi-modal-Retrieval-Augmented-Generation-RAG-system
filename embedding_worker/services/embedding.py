@@ -4,10 +4,8 @@ import google.generativeai as genai
 
 logger = logging.getLogger(__name__)
 
-# Configure Gemini API
 _configured = False
 
-# Multimodal embedding model — supports text, images, video, audio, PDFs
 MODEL_NAME = "models/gemini-embedding-2-preview"
 EMBEDDING_DIM = 3072
 
@@ -53,10 +51,7 @@ def generate_embeddings_batch(texts: list[str], task_type: str = "RETRIEVAL_DOCU
 
 
 def generate_image_embedding(image_bytes: bytes, mime_type: str = "image/png") -> list[float]:
-    """
-    Generate embedding directly from raw image bytes using Gemini Embedding 2.
-    No need to describe the image first — true multimodal embedding.
-    """
+    """Generate embedding directly from raw image bytes using Gemini Embedding 2."""
     _ensure_configured()
     result = genai.embed_content(
         model=MODEL_NAME,
@@ -68,10 +63,7 @@ def generate_image_embedding(image_bytes: bytes, mime_type: str = "image/png") -
 
 
 def generate_video_embedding(video_bytes: bytes, mime_type: str = "video/mp4") -> list[float]:
-    """
-    Generate embedding directly from video bytes using Gemini Embedding 2.
-    Supports up to 120 seconds of video.
-    """
+    """Generate embedding directly from video bytes using Gemini Embedding 2."""
     _ensure_configured()
     result = genai.embed_content(
         model=MODEL_NAME,

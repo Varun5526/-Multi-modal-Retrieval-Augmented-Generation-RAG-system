@@ -13,8 +13,6 @@ from shared.kafka_client import get_consumer, TOPIC_TEXT_UPLOAD
 from embedding_worker.services.chunking import chunk_text
 from embedding_worker.services.embedding import generate_embeddings_batch
 from shared.mongo_client import get_collection
-
-collection = get_collection()
 from shared.upload_status import update_upload_status
 
 TOPIC = TOPIC_TEXT_UPLOAD
@@ -24,7 +22,7 @@ def _process_text(message_value: dict, document_id: str):
     content = message_value["content"]
     content_type = message_value.get("content_type", "text")
     metadata = message_value.get("metadata", {})
-    
+
     logger.info(f"Received {content_type} document (id={document_id})")
 
     if document_id:
@@ -32,20 +30,19 @@ def _process_text(message_value: dict, document_id: str):
 
     start = time.time()
     all_docs = []
-    
+
     # CASE 1: PDF (paged content)
     if content_type == "pdf" and isinstance(content, list):
         for page in content:
             page_text = page["text"]
             page_label = page["page_label"]
-            
-            # Chunk within this page
+
             chunks = chunk_text(page_text)
             if not chunks:
                 continue
-                
+
             embeddings = generate_embeddings_batch(chunks)
-            
+
             for i, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
                 all_docs.append({
                     "content": chunk,
@@ -57,7 +54,7 @@ def _process_text(message_value: dict, document_id: str):
                     "chunk_index": i,
                     "char_count": len(chunk)
                 })
-    
+
     # CASE 2: Text/URL (single string)
     else:
         text = str(content)
@@ -75,12 +72,13 @@ def _process_text(message_value: dict, document_id: str):
                     "char_count": len(chunk)
                 })
 
-    # 2. Batch store in MongoDB
+    # Batch store in MongoDB — get collection fresh each time to handle late connections
     if all_docs:
+        collection = get_collection()
         if collection is None:
             raise RuntimeError("MongoDB collection unavailable")
         collection.insert_many(all_docs)
-    
+
     elapsed = time.time() - start
     logger.info(f"Processed {len(all_docs)} chunks in {elapsed:.2f}s (id={document_id})")
 

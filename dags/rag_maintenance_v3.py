@@ -55,5 +55,8 @@ t3 = PythonOperator(
     dag=dag,
 )
 
-# Set dependencies: Run health check first, then refresh cache and rebuild index
-t3 >> [t1, t2]
+# Correct dependency order:
+# 1. rebuild_bm25_index  — rebuild the keyword index from latest documents
+# 2. refresh_cag_cache   — refresh query context cache with new index in place
+# 3. system_health_check — validate the updated system state
+t2 >> t1 >> t3

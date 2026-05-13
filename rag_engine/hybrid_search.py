@@ -15,12 +15,38 @@ _reranker = None
 
 
 def _get_reranker():
+    """
+    Return CrossEncoder if model weights are locally cached; None otherwise.
+    CrossEncoder is disabled until `docker compose up --build` pre-bakes the model
+    into the image. Returning None causes _rerank() to use RRF ordering instead.
+    """
     global _reranker
     if _reranker is None:
-        from sentence_transformers import CrossEncoder
-        _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
-        logger.info("[HybridSearch] CrossEncoder reranker loaded")
-    return _reranker
+        import os
+        # Only load if model weights are already present locally (i.e. baked into image)
+        cache_dir = os.path.expanduser("~/.cache/huggingface/hub")
+        model_dir = os.path.join(cache_dir, "models--cross-encoder--ms-marco-MiniLM-L-6-v2")
+        # Check if the full model (>50MB) is present — not just the 36KB stub
+        if os.path.exists(model_dir):
+            model_size_kb = sum(
+                f.stat().st_size for f in __import__("pathlib").Path(model_dir).rglob("*") if f.is_file()
+            ) // 1024
+        else:
+            model_size_kb = 0
+
+        if model_size_kb >= 50_000:  # Model weights require ~85MB
+            try:
+                from sentence_transformers import CrossEncoder
+                _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2", local_files_only=True)
+                logger.info(f"[HybridSearch] CrossEncoder reranker loaded from local cache ({model_size_kb//1024}MB)")
+            except Exception as e:
+                logger.warning(f"[HybridSearch] CrossEncoder load failed: {e}. Using RRF ordering.")
+                _reranker = "DISABLED"
+        else:
+            logger.info(f"[HybridSearch] CrossEncoder model not fully cached ({model_size_kb}KB < 50MB). Using RRF ordering.")
+            _reranker = "DISABLED"
+
+    return _reranker if _reranker != "DISABLED" else None
 
 
 import pickle
@@ -105,12 +131,18 @@ def _reciprocal_rank_fusion(vector_results: list[dict], bm25_results: list[dict]
 
 
 def _rerank(query: str, documents: list[dict], top_k: int = 5) -> list[dict]:
-    """Rerank documents using CrossEncoder."""
+    """Rerank documents using CrossEncoder if available; falls back to RRF ordering."""
     if not documents:
         return []
 
+    reranker = _get_reranker()
+    if reranker is None:
+        # CrossEncoder not available — use RRF score ordering
+        for idx, doc in enumerate(documents[:top_k]):
+            doc["rerank_score"] = float(len(documents) - idx)
+        return documents[:top_k]
+
     try:
-        reranker = _get_reranker()
         pairs = [(query, doc.get("content", "")) for doc in documents]
         scores = reranker.predict(pairs)
 
@@ -124,7 +156,9 @@ def _rerank(query: str, documents: list[dict], top_k: int = 5) -> list[dict]:
 
         return results
     except Exception as e:
-        logger.warning(f"[HybridSearch] Reranking failed: {e}, returning unranked")
+        logger.warning(f"[HybridSearch] Reranking failed: {e}, returning RRF results")
+        for idx, doc in enumerate(documents[:top_k]):
+            doc["rerank_score"] = float(len(documents) - idx)
         return documents[:top_k]
 
 
